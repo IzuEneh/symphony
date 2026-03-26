@@ -101,8 +101,12 @@ export function applyWorkerEvent(
   const entry = state.running.get(issueId);
   if (!entry) return;
 
-  // Update live session fields
-  if (entry.session) {
+  // If the event carries a live_session snapshot, use it as the source of truth.
+  // This is how all backends (Codex, Shell, future) propagate session state.
+  if (event.live_session) {
+    entry.session = { ...event.live_session };
+  } else if (entry.session) {
+    // Legacy path: update individual fields from event metadata
     entry.session.last_codex_event = event.event;
     entry.session.last_codex_timestamp = event.timestamp;
     if (event.message) entry.session.last_codex_message = event.message;

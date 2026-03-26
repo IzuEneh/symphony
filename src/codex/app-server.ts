@@ -24,14 +24,14 @@ import {
 } from './events.js';
 import type { TrackerClient } from '../tracker/client.js';
 import { dispatchToolCall, DYNAMIC_TOOL_SPECS } from './tools.js';
-import type { CodexConfig } from '../types.js';
+import type { CodexAgentConfig } from '../types.js';
 
 // Max line buffer size: 10 MB (S10.1)
 const MAX_LINE_BYTES = 10 * 1024 * 1024;
 
 export interface CodexSessionOptions {
   workspacePath: string;
-  codexConfig: CodexConfig;
+  codexConfig: CodexAgentConfig;
   linearClient: TrackerClient | null;
   onEvent: (event: WorkerEvent) => void;
   issue: Issue;
@@ -62,7 +62,7 @@ export async function startSession(opts: CodexSessionOptions): Promise<CodexSess
   const proc = spawn('bash', ['-lc', codexConfig.command], {
     cwd: workspacePath,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: process.env,
+    env: { ...process.env, ...codexConfig.env },
   });
 
   const pid = proc.pid != null ? String(proc.pid) : null;

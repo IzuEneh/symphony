@@ -1,6 +1,6 @@
 /**
  * Core domain model for Symphony.
- * All types here are derived from the Symphony spec (S4).
+ * All types here are derived from the Symphony spec (S4) plus extensions.
  * These types are passed across module boundaries; keep them stable.
  */
 
@@ -44,6 +44,70 @@ export interface WorkflowDefinition {
 }
 
 // ---------------------------------------------------------------------------
+// Agent backend configs
+// ---------------------------------------------------------------------------
+
+/**
+ * Fields common to all agent backends.
+ */
+interface BaseAgentConfig {
+  /** Shell command invoked via `bash -lc <command>` */
+  command: string;
+  /**
+   * Stall timeout in ms (used by orchestrator reconciliation).
+   * <= 0 disables stall detection for this backend.
+   */
+  stall_timeout_ms: number;
+  /** Maximum time allowed for one turn in ms */
+  turn_timeout_ms: number;
+  /** Additional env vars merged into the subprocess environment */
+  env: Record<string, string>;
+}
+
+/**
+ * Codex app-server JSON-RPC stdio backend.
+ * Keeps the subprocess alive across turns; supports dynamic tools.
+ */
+export interface CodexAgentConfig extends BaseAgentConfig {
+  kind: 'codex';
+  approval_policy: string;
+  thread_sandbox: string;
+  turn_sandbox_policy: unknown;
+  read_timeout_ms: number;
+}
+
+/**
+ * Shell backend: each turn spawns a fresh process.
+ * Prompt is passed on stdin; process exit code determines success.
+ * Works with Claude CLI, any Python/bash script, custom wrappers.
+ */
+export interface ShellAgentConfig extends BaseAgentConfig {
+  kind: 'shell';
+}
+
+export type AgentBackendConfig = CodexAgentConfig | ShellAgentConfig;
+
+/**
+ * Routing config: determines which named agent handles each issue.
+ *
+ * Priority: by_label → by_state → default
+ *
+ * Label matching: if the issue has a label matching a key in by_label
+ * (exact lowercase match), the mapped agent name is used.
+ * Convention: use "agent:<name>" labels in Linear (e.g. "agent:claude").
+ *
+ * State matching: normalized lowercase issue state → agent name.
+ */
+export interface AgentRoutingConfig {
+  /** label (lowercase) → agent name, e.g. { "agent:claude": "claude" } */
+  by_label: Record<string, string>;
+  /** lowercase state → agent name, e.g. { "in progress": "fast" } */
+  by_state: Record<string, string>;
+  /** Agent name to use when no label/state rule matches */
+  default: string;
+}
+
+// ---------------------------------------------------------------------------
 // Service config (S4.1.3 / S6.4) — typed, validated, defaults applied
 // ---------------------------------------------------------------------------
 
@@ -80,16 +144,6 @@ export interface AgentConfig {
   max_concurrent_agents_by_state: Record<string, number>;
 }
 
-export interface CodexConfig {
-  command: string;
-  approval_policy: string;
-  thread_sandbox: string;
-  turn_sandbox_policy: unknown;
-  turn_timeout_ms: number;
-  read_timeout_ms: number;
-  stall_timeout_ms: number;
-}
-
 export interface ServerConfig {
   port: number | null;
 }
@@ -100,7 +154,23 @@ export interface ServiceConfig {
   workspace: WorkspaceConfig;
   hooks: HooksConfig;
   agent: AgentConfig;
-  codex: CodexConfig;
+  /**
+   * Named agent backend configs.
+   * Always contains at least a "default" entry.
+   *
+   * WORKFLOW.md example:
+   *   agents:
+   *     default:
+   *       kind: codex
+   *       command: codex app-server
+   *     claude:
+   *       kind: shell
+   *       command: claude --print --model claude-opus-4-5
+   *
+   * Backward compat: a `codex:` top-level block is treated as agents.default.
+   */
+  agents: Record<string, AgentBackendConfig>;
+  agent_routing: AgentRoutingConfig;
   server: ServerConfig;
 }
 
@@ -148,7 +218,7 @@ export interface RunAttempt {
 // ---------------------------------------------------------------------------
 
 export interface LiveSession {
-  /** "<thread_id>-<turn_id>" */
+  /** "<thread_id>-<turn_id>" or backend-specific equivalent */
   session_id: string;
   thread_id: string;
   turn_id: string;
@@ -163,7 +233,7 @@ export interface LiveSession {
   last_reported_input_tokens: number;
   last_reported_output_tokens: number;
   last_reported_total_tokens: number;
-  /** Number of coding-agent turns started within this worker run */
+  /** Number of agent turns started within this worker run */
   turn_count: number;
 }
 
@@ -193,6 +263,10 @@ export interface RunningEntry {
   /** Retry attempt number (null = first dispatch, >=1 for retries/continuations) */
   retry_attempt: number | null;
   started_at: Date;
+  /** Which named agent backend is handling this issue */
+  backend_name: string;
+  /** Effective stall timeout in ms from the resolved backend config; <=0 = disabled */
+  effective_stall_timeout_ms: number;
   /** Worker abort controller – used to cancel the running promise */
   abort_controller: AbortController;
 }
@@ -249,6 +323,11 @@ export interface WorkerEvent {
   };
   rate_limits?: unknown;
   message?: string;
+  /**
+   * Current live session snapshot from the backend.
+   * When present, the orchestrator replaces entry.session with this value.
+   */
+  live_session?: LiveSession;
   raw?: unknown;
 }
 
@@ -277,7 +356,7 @@ export type ConfigErrorKind =
   | 'unsupported_tracker_kind'
   | 'missing_tracker_api_key'
   | 'missing_tracker_project_slug'
-  | 'missing_codex_command';
+  | 'missing_default_agent_command';
 
 export type TrackerErrorKind =
   | 'linear_api_request'

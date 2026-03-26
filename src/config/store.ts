@@ -121,10 +121,11 @@ export function validateConfig(): SymphonyError | null {
     );
   }
 
-  if (!cfg.codex.command) {
+  const defaultAgent = cfg.agents['default'];
+  if (!defaultAgent || !defaultAgent.command) {
     return new SymphonyError(
-      'missing_codex_command' satisfies ConfigErrorKind,
-      'codex.command is required',
+      'missing_default_agent_command' satisfies ConfigErrorKind,
+      'agents.default.command is required (or codex.command for backward compat)',
     );
   }
 

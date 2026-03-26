@@ -170,6 +170,10 @@ export class Orchestrator {
       session: null,
       retry_attempt: attempt,
       started_at: new Date(),
+      // Resolve the backend name and stall timeout for this issue now so the
+      // orchestrator doesn't need to re-resolve it on every reconcile tick.
+      backend_name: resolveBackendNameForEntry(issue, cfg),
+      effective_stall_timeout_ms: resolveStallTimeout(issue, cfg),
       abort_controller: abortController,
     };
 
@@ -330,17 +334,19 @@ export class Orchestrator {
   private async reconcileRunningIssues(): Promise<void> {
     const cfg = getConfig();
 
-    // Part A: Stall detection
-    if (cfg.codex.stall_timeout_ms > 0) {
+    // Part A: Stall detection — per-entry timeout (each backend can differ)
+    {
       const now = Date.now();
       for (const [issueId, entry] of this.state.running) {
+        if (entry.effective_stall_timeout_ms <= 0) continue; // disabled for this backend
         const lastEvent = entry.session?.last_codex_timestamp;
         const refTime = lastEvent ? lastEvent.getTime() : entry.started_at.getTime();
         const elapsed = now - refTime;
-        if (elapsed > cfg.codex.stall_timeout_ms) {
+        if (elapsed > entry.effective_stall_timeout_ms) {
           logger.warn('stall detected — terminating worker', {
             issue_id: issueId,
             issue_identifier: entry.identifier,
+            backend: entry.backend_name,
             elapsed_ms: elapsed,
           });
           entry.abort_controller.abort();
@@ -439,4 +445,34 @@ export class Orchestrator {
       }
     }
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// Module-level helpers (not methods — no this required)
+// ---------------------------------------------------------------------------
+
+/**
+ * Determine the backend name that will handle this issue, without constructing
+ * the backend.  Mirrors registry.resolveBackend() but returns just the name.
+ */
+function resolveBackendNameForEntry(issue: Issue, cfg: ServiceConfig): string {
+  const routing = cfg.agent_routing;
+  const agents = cfg.agents;
+
+  for (const label of issue.labels) {
+    const mapped = routing.by_label[label];
+    if (mapped && agents[mapped]) return mapped;
+  }
+  const stateRouted = routing.by_state[issue.state.toLowerCase()];
+  if (stateRouted && agents[stateRouted]) return stateRouted;
+  if (agents[routing.default]) return routing.default;
+  return Object.keys(agents)[0] ?? 'default';
+}
+
+/** Return the stall_timeout_ms for the backend that will handle this issue. */
+function resolveStallTimeout(issue: Issue, cfg: ServiceConfig): number {
+  const name = resolveBackendNameForEntry(issue, cfg);
+  const backendCfg = cfg.agents[name] ?? cfg.agents['default'];
+  return backendCfg?.stall_timeout_ms ?? 0;
 }

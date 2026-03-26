@@ -21,10 +21,10 @@ describe('buildServiceConfig defaults', () => {
     expect(cfg.agent.max_concurrent_agents).toBe(DEFAULT_MAX_CONCURRENT_AGENTS);
     expect(cfg.agent.max_turns).toBe(DEFAULT_MAX_TURNS);
     expect(cfg.agent.max_retry_backoff_ms).toBe(DEFAULT_MAX_RETRY_BACKOFF_MS);
-    expect(cfg.codex.command).toBe(DEFAULT_CODEX_COMMAND);
-    expect(cfg.codex.turn_timeout_ms).toBe(DEFAULT_TURN_TIMEOUT_MS);
-    expect(cfg.codex.read_timeout_ms).toBe(DEFAULT_READ_TIMEOUT_MS);
-    expect(cfg.codex.stall_timeout_ms).toBe(DEFAULT_STALL_TIMEOUT_MS);
+    expect(cfg.agents['default'].command).toBe(DEFAULT_CODEX_COMMAND);
+    expect((cfg.agents['default'] as any).turn_timeout_ms).toBe(DEFAULT_TURN_TIMEOUT_MS);
+    expect((cfg.agents['default'] as any).read_timeout_ms).toBe(DEFAULT_READ_TIMEOUT_MS);
+    expect((cfg.agents['default'] as any).stall_timeout_ms).toBe(DEFAULT_STALL_TIMEOUT_MS);
     expect(cfg.server.port).toBeNull();
   });
 
@@ -64,14 +64,14 @@ describe('buildServiceConfig defaults', () => {
 
   it('allows stall_timeout_ms <= 0 to disable stall detection', () => {
     const cfg = buildServiceConfig({ codex: { stall_timeout_ms: 0 } });
-    expect(cfg.codex.stall_timeout_ms).toBe(0);
+    expect((cfg.agents['default'] as any).stall_timeout_ms).toBe(0);
     const cfg2 = buildServiceConfig({ codex: { stall_timeout_ms: -1 } });
-    expect(cfg2.codex.stall_timeout_ms).toBe(-1);
+    expect((cfg2.agents['default'] as any).stall_timeout_ms).toBe(-1);
   });
 
-  it('preserves codex.command as a shell command string', () => {
+  it('preserves codex.command as a shell command string via backward compat', () => {
     const cfg = buildServiceConfig({ codex: { command: 'my-codex --flag' } });
-    expect(cfg.codex.command).toBe('my-codex --flag');
+    expect(cfg.agents['default'].command).toBe('my-codex --flag');
   });
 
   it('ignores unknown top-level keys', () => {
