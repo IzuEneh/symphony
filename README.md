@@ -672,6 +672,76 @@ server {
 
 For internet-facing access, add TLS and authentication at the proxy layer.
 
+## Running multiple Symphony instances
+
+Yes. Each Symphony process can start with its own `WORKFLOW.md` path:
+
+```bash
+node dist/cli.js /etc/symphony/team-a.WORKFLOW.md --port 4021
+node dist/cli.js /etc/symphony/team-b.WORKFLOW.md --port 4022
+```
+
+This works because the workflow path is a CLI argument and each process keeps its loaded config in its own memory space. In practice, treat each Symphony instance as an independent worker service with its own configuration, secrets, workspace root, and optional HTTP port.
+
+Keep these distinct per instance:
+
+- `WORKFLOW.md` path
+- `workspace.root`
+- `server.port`
+- environment file or secret source
+- service name and log stream
+
+Important limitation: there is no cross-process coordination between multiple Symphony services. Dispatch state is process-local and in-memory, so two different Symphony processes can both try to work the same Linear issue if they watch the same queue.
+
+Safe ways to split work:
+
+- a different `tracker.project_slug` per instance
+- different non-overlapping `tracker.active_states` per instance
+- different hosts or workspace roots when you want stronger operational separation
+
+Not safe today:
+
+- two instances pointed at the same Linear project and same active states
+- relying on `agent_routing.by_label` to partition work across services
+- sharing the same `workspace.root` unless you are certain the issue sets never overlap
+
+A practical systemd pattern is one unit per queue, for example `symphony-team-a.service` and `symphony-team-b.service`, each with its own workflow file and env file. If you want a reusable template, a service like this works well:
+
+```ini
+[Unit]
+Description=Symphony instance %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/symphony/app
+EnvironmentFile=/etc/symphony/%i.env
+ExecStart=/usr/bin/env node /opt/symphony/app/dist/cli.js /etc/symphony/%i.WORKFLOW.md
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Example instance files:
+
+- `/etc/symphony/team-a.env`
+- `/etc/symphony/team-a.WORKFLOW.md`
+- `/etc/symphony/team-b.env`
+- `/etc/symphony/team-b.WORKFLOW.md`
+
+Then enable them independently:
+
+```bash
+sudo systemctl enable --now symphony@team-a
+sudo systemctl enable --now symphony@team-b
+```
+
+If you run multiple instances on one host, give each instance a unique `server.port` if you enable the dashboard/API. Otherwise omit `server.port` and run them as headless workers.
+
+
 ## Production hardening notes
 
 This project runs agent commands and optional shell hooks against real repositories. Treat the host as execution infrastructure, not just a static app server.
